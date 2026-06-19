@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { DistributionPoint, Quota, CycleType } from '@/types';
 import { storage } from '@/utils/storage';
-import { generateId, getMonthRange, getQuarterRange, getYearRange } from '@/utils/date';
+import { generateId, getCycleRangeByType } from '@/utils/date';
 import {
   mockDistributionPoints,
   createInitialQuotas,
@@ -12,6 +12,7 @@ interface QuotaState {
   quotas: Quota[];
   isInitialized: boolean;
   initData: () => void;
+  checkAndRollover: () => boolean;
   resetQuota: (pointId: string) => void;
   resetAllQuotas: () => void;
   updateQuotaConfig: (pointId: string, resetAmount: number, cycleType: CycleType) => void;
@@ -22,15 +23,26 @@ interface QuotaState {
   getQuotaByPointId: (pointId: string) => Quota | undefined;
 }
 
-const getCycleRange = (cycleType: CycleType) => {
-  switch (cycleType) {
-    case 'monthly':
-      return getMonthRange();
-    case 'quarterly':
-      return getQuarterRange();
-    case 'yearly':
-      return getYearRange();
-  }
+const getCycleRange = (cycleType: CycleType) => getCycleRangeByType(cycleType);
+
+const isQuotaExpired = (quota: Quota): boolean => {
+  const now = new Date().getTime();
+  const cycleEnd = new Date(quota.cycleEndDate).getTime();
+  return now > cycleEnd;
+};
+
+const rolloverQuotaIfNeeded = (quota: Quota): Quota => {
+  if (!isQuotaExpired(quota)) return quota;
+
+  const { start, end } = getCycleRange(quota.cycleType);
+  return {
+    ...quota,
+    totalQuota: quota.resetAmount,
+    usedQuota: 0,
+    remainingQuota: quota.resetAmount,
+    cycleStartDate: start,
+    cycleEndDate: end,
+  };
 };
 
 export const useQuotaStore = create<QuotaState>((set, get) => ({
@@ -39,21 +51,42 @@ export const useQuotaStore = create<QuotaState>((set, get) => ({
   isInitialized: false,
 
   initData: () => {
-    if (get().isInitialized) return;
+    if (get().isInitialized) {
+      const quotas = get().quotas.map(rolloverQuotaIfNeeded);
+      const hasChanged = quotas.some((q, i) => q.cycleEndDate !== get().quotas[i]?.cycleEndDate);
+      if (hasChanged) {
+        storage.set('quotas', quotas);
+        set({ quotas });
+      }
+      return;
+    }
 
     const points = storage.get<DistributionPoint[]>(
       'distributionPoints',
       mockDistributionPoints
     );
-    const quotas = storage.get<Quota[]>('quotas', null);
+    const storedQuotas = storage.get<Quota[]>('quotas', null);
 
-    if (!quotas || quotas.length === 0) {
-      set({ distributionPoints: points, quotas: createInitialQuotas(), isInitialized: true });
-      storage.set('distributionPoints', points);
-      storage.set('quotas', createInitialQuotas());
+    let quotas: Quota[];
+    if (!storedQuotas || storedQuotas.length === 0) {
+      quotas = createInitialQuotas();
     } else {
-      set({ distributionPoints: points, quotas, isInitialized: true });
+      quotas = storedQuotas.map(rolloverQuotaIfNeeded);
     }
+
+    set({ distributionPoints: points, quotas, isInitialized: true });
+    storage.set('distributionPoints', points);
+    storage.set('quotas', quotas);
+  },
+
+  checkAndRollover: () => {
+    const quotas = get().quotas.map(rolloverQuotaIfNeeded);
+    const hasChanged = quotas.some((q, i) => q.cycleEndDate !== get().quotas[i]?.cycleEndDate);
+    if (hasChanged) {
+      storage.set('quotas', quotas);
+      set({ quotas });
+    }
+    return hasChanged;
   },
 
   resetQuota: (pointId: string) => {
@@ -137,6 +170,7 @@ export const useQuotaStore = create<QuotaState>((set, get) => ({
     storage.set('distributionPoints', points);
     set({ distributionPoints: points });
 
+    const { start, end } = getCycleRange('monthly');
     const defaultQuota: Quota = {
       id: generateId(),
       distributionPointId: newPoint.id,
@@ -144,8 +178,8 @@ export const useQuotaStore = create<QuotaState>((set, get) => ({
       totalQuota: 30000,
       usedQuota: 0,
       remainingQuota: 30000,
-      cycleStartDate: getMonthRange().start,
-      cycleEndDate: getMonthRange().end,
+      cycleStartDate: start,
+      cycleEndDate: end,
       resetAmount: 30000,
     };
     const quotas = [...get().quotas, defaultQuota];

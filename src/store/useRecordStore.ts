@@ -8,7 +8,7 @@ import type {
 } from '@/types';
 import { NODE_LABELS } from '@/types';
 import { storage } from '@/utils/storage';
-import { generateId, formatDateTime } from '@/utils/date';
+import { generateId, getCycleRangeByType } from '@/utils/date';
 import {
   createInitialRecords,
   createInitialApprovalLogs,
@@ -30,6 +30,20 @@ interface CreateRecordInput {
   remark: string;
 }
 
+interface RecipientProfile {
+  idCard: string;
+  name: string;
+  phone: string;
+  totalCount: number;
+  totalAmount: number;
+  totalSelfPay: number;
+  cycleCount: number;
+  cycleAmount: number;
+  hasReceivedInCycle: boolean;
+  lastReceiveTime: string | null;
+  records: DistributionRecord[];
+}
+
 interface RecordState {
   records: DistributionRecord[];
   approvalLogs: ApprovalLog[];
@@ -39,8 +53,10 @@ interface RecordState {
   submitForReview: (recordId: string, opinion?: string) => void;
   approveReview: (recordId: string, opinion?: string) => void;
   rejectReview: (recordId: string, reason: string) => void;
+  resubmitForReview: (recordId: string, opinion?: string) => void;
   approveApproval: (recordId: string, opinion?: string) => void;
   rejectApproval: (recordId: string, reason: string) => void;
+  resubmitForApproval: (recordId: string, opinion?: string) => void;
   confirmDistribution: (recordId: string) => void;
   getRecordById: (recordId: string) => DistributionRecord | undefined;
   getApprovalLogsByRecordId: (recordId: string) => ApprovalLog[];
@@ -48,6 +64,7 @@ interface RecordState {
   getProcessedRecordsByUser: (userId: string) => DistributionRecord[];
   checkDuplicateRecipient: (idCard: string, pointId: string) => boolean;
   getRecordsByPointId: (pointId: string) => DistributionRecord[];
+  getRecipientProfile: (idCard: string, pointId?: string) => RecipientProfile;
 }
 
 export const useRecordStore = create<RecordState>((set, get) => ({
@@ -192,8 +209,52 @@ export const useRecordStore = create<RecordState>((set, get) => ({
       operatorId: user.id,
       operatorName: user.name,
       action: 'reject' as ApprovalAction,
-      actionName: '驳回',
+      actionName: '驳回至经办',
       opinion: reason,
+      operateTime: new Date().toISOString(),
+    };
+
+    const logs = [...get().approvalLogs, log];
+    storage.set('records', records);
+    storage.set('approvalLogs', logs);
+    set({ records, approvalLogs: logs });
+  },
+
+  resubmitForReview: (recordId: string, opinion = '修改后重新提交') => {
+    const user = useUserStore.getState().currentUser;
+    const record = get().records.find((r) => r.id === recordId);
+    if (!record || !user) return;
+    if (record.status !== 'rejected_by_reviewer') return;
+
+    const quotaStore = useQuotaStore.getState();
+    const effectiveAmount = record.totalAmount - record.selfPayAmount;
+    const quota = quotaStore.getQuotaByPointId(record.distributionPointId);
+
+    if (quota && quota.remainingQuota < effectiveAmount) {
+      throw new Error('额度不足，请调整数量或选择自费超额部分');
+    }
+
+    const records = get().records.map((r) =>
+      r.id === recordId
+        ? {
+            ...r,
+            status: 'pending_review' as RecordStatus,
+            currentNode: 'reviewer' as ApprovalNode,
+            rejectionReason: undefined,
+          }
+        : r
+    );
+
+    const log: ApprovalLog = {
+      id: generateId(),
+      recordId,
+      node: 'operator',
+      nodeName: NODE_LABELS.operator,
+      operatorId: user.id,
+      operatorName: user.name,
+      action: 'submit' as ApprovalAction,
+      actionName: '重新提交复核',
+      opinion,
       operateTime: new Date().toISOString(),
     };
 
@@ -270,8 +331,43 @@ export const useRecordStore = create<RecordState>((set, get) => ({
       operatorId: user.id,
       operatorName: user.name,
       action: 'reject' as ApprovalAction,
-      actionName: '驳回',
+      actionName: '驳回至复核',
       opinion: reason,
+      operateTime: new Date().toISOString(),
+    };
+
+    const logs = [...get().approvalLogs, log];
+    storage.set('records', records);
+    storage.set('approvalLogs', logs);
+    set({ records, approvalLogs: logs });
+  },
+
+  resubmitForApproval: (recordId: string, opinion = '补充后重新提交') => {
+    const user = useUserStore.getState().currentUser;
+    const record = get().records.find((r) => r.id === recordId);
+    if (!record || !user || record.status !== 'rejected_by_manager') return;
+
+    const records = get().records.map((r) =>
+      r.id === recordId
+        ? {
+            ...r,
+            status: 'pending_approval' as RecordStatus,
+            currentNode: 'manager' as ApprovalNode,
+            rejectionReason: undefined,
+          }
+        : r
+    );
+
+    const log: ApprovalLog = {
+      id: generateId(),
+      recordId,
+      node: 'reviewer',
+      nodeName: NODE_LABELS.reviewer,
+      operatorId: user.id,
+      operatorName: user.name,
+      action: 'submit' as ApprovalAction,
+      actionName: '重新提交审批',
+      opinion,
       operateTime: new Date().toISOString(),
     };
 
@@ -343,8 +439,11 @@ export const useRecordStore = create<RecordState>((set, get) => ({
   },
 
   checkDuplicateRecipient: (idCard: string, pointId: string): boolean => {
-    const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const quotaStore = useQuotaStore.getState();
+    const quota = quotaStore.getQuotaByPointId(pointId);
+    const cycleType = quota?.cycleType || 'monthly';
+    const { start } = getCycleRangeByType(cycleType);
+    const cycleStartTime = new Date(start).getTime();
 
     return get().records.some(
       (r) =>
@@ -354,7 +453,7 @@ export const useRecordStore = create<RecordState>((set, get) => ({
           r.status === 'approved' ||
           r.status === 'pending_approval' ||
           r.status === 'pending_review') &&
-        new Date(r.applyTime) >= monthStart
+        new Date(r.applyTime).getTime() >= cycleStartTime
     );
   },
 
@@ -362,5 +461,64 @@ export const useRecordStore = create<RecordState>((set, get) => ({
     return get()
       .records.filter((r) => r.distributionPointId === pointId)
       .sort((a, b) => new Date(b.applyTime).getTime() - new Date(a.applyTime).getTime());
+  },
+
+  getRecipientProfile: (idCard: string, pointId?: string): RecipientProfile => {
+    const allRecords = get().records.filter((r) => r.recipientIdCard === idCard);
+    const records = pointId
+      ? allRecords.filter((r) => r.distributionPointId === pointId)
+      : allRecords;
+
+    const sortedRecords = [...records].sort(
+      (a, b) => new Date(b.applyTime).getTime() - new Date(a.applyTime).getTime()
+    );
+
+    const validRecords = records.filter(
+      (r) =>
+        r.status === 'distributed' ||
+        r.status === 'approved' ||
+        r.status === 'pending_approval' ||
+        r.status === 'pending_review'
+    );
+
+    const totalCount = validRecords.length;
+    const totalAmount = validRecords.reduce((sum, r) => sum + r.totalAmount, 0);
+    const totalSelfPay = validRecords.reduce((sum, r) => sum + r.selfPayAmount, 0);
+
+    const lastDistributed = records.find((r) => r.status === 'distributed');
+    const lastReceiveTime = lastDistributed
+      ? lastDistributed.confirmTime || lastDistributed.applyTime
+      : null;
+
+    const quotaStore = useQuotaStore.getState();
+    const firstPointId = pointId || records[0]?.distributionPointId;
+    const quota = firstPointId ? quotaStore.getQuotaByPointId(firstPointId) : null;
+    const cycleType = quota?.cycleType || 'monthly';
+    const { start: cycleStart } = getCycleRangeByType(cycleType);
+    const cycleStartTime = new Date(cycleStart).getTime();
+
+    const cycleRecords = validRecords.filter(
+      (r) => new Date(r.applyTime).getTime() >= cycleStartTime
+    );
+    const cycleCount = cycleRecords.length;
+    const cycleAmount = cycleRecords.reduce((sum, r) => sum + r.totalAmount, 0);
+    const hasReceivedInCycle = cycleCount > 0;
+
+    const name = records[0]?.recipientName || '';
+    const phone = records[0]?.recipientPhone || '';
+
+    return {
+      idCard,
+      name,
+      phone,
+      totalCount,
+      totalAmount,
+      totalSelfPay,
+      cycleCount,
+      cycleAmount,
+      hasReceivedInCycle,
+      lastReceiveTime,
+      records: sortedRecords,
+    };
   },
 }));

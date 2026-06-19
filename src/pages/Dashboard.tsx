@@ -54,6 +54,7 @@ function StatCard({
 export default function Dashboard() {
   const navigate = useNavigate();
   const initQuota = useQuotaStore((s) => s.initData);
+  const checkAndRollover = useQuotaStore((s) => s.checkAndRollover);
   const initRecords = useRecordStore((s) => s.initData);
   const quotas = useQuotaStore((s) => s.quotas);
   const distributionPoints = useQuotaStore((s) => s.distributionPoints);
@@ -65,8 +66,9 @@ export default function Dashboard() {
   useEffect(() => {
     initQuota();
     initRecords();
+    checkAndRollover();
     setIsInit(true);
-  }, [initQuota, initRecords]);
+  }, [initQuota, initRecords, checkAndRollover]);
 
   const totalQuota = quotas.reduce((sum, q) => sum + q.totalQuota, 0);
   const usedQuota = quotas.reduce((sum, q) => sum + q.usedQuota, 0);

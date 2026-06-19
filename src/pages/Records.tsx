@@ -11,6 +11,11 @@ import {
   Clock,
   FileCheck,
   XCircle,
+  History,
+  Calendar,
+  DollarSign,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import { useRecordStore } from '@/store/useRecordStore';
 import { useQuotaStore } from '@/store/useQuotaStore';
@@ -34,9 +39,11 @@ const statusOptions: { value: RecordStatus | 'all'; label: string }[] = [
 export default function Records() {
   const initRecords = useRecordStore((s) => s.initData);
   const initQuota = useQuotaStore((s) => s.initData);
+  const checkAndRollover = useQuotaStore((s) => s.checkAndRollover);
   const records = useRecordStore((s) => s.records);
   const distributionPoints = useQuotaStore((s) => s.distributionPoints);
   const getApprovalLogsByRecordId = useRecordStore((s) => s.getApprovalLogsByRecordId);
+  const getRecipientProfile = useRecordStore((s) => s.getRecipientProfile);
 
   const [searchKeyword, setSearchKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<RecordStatus | 'all'>('all');
@@ -45,13 +52,17 @@ export default function Records() {
   const [selectedRecord, setSelectedRecord] = useState<DistributionRecord | null>(null);
   const [approvalLogs, setApprovalLogs] = useState<ApprovalLog[]>([]);
   const [showDetail, setShowDetail] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+  const [profileIdCard, setProfileIdCard] = useState('');
+  const [profilePointId, setProfilePointId] = useState<string | undefined>(undefined);
 
   const pageSize = 10;
 
   useEffect(() => {
     initRecords();
     initQuota();
-  }, [initRecords, initQuota]);
+    checkAndRollover();
+  }, [initRecords, initQuota, checkAndRollover]);
 
   const filteredRecords = records.filter((r) => {
     const matchKeyword =
@@ -79,6 +90,14 @@ export default function Records() {
     setApprovalLogs(getApprovalLogsByRecordId(record.id));
     setShowDetail(true);
   };
+
+  const handleViewProfile = (idCard: string, pointId?: string) => {
+    setProfileIdCard(idCard);
+    setProfilePointId(pointId);
+    setShowProfile(true);
+  };
+
+  const profile = showProfile ? getRecipientProfile(profileIdCard, profilePointId) : null;
 
   const totalAmount = filteredRecords.reduce((sum, r) => sum + r.totalAmount, 0);
   const selfPayAmount = filteredRecords.reduce((sum, r) => sum + r.selfPayAmount, 0);
@@ -252,9 +271,12 @@ export default function Records() {
                           <User className="w-4 h-4 text-primary-600" />
                         </div>
                         <div>
-                          <p className="font-medium text-gray-900">
+                          <button
+                            onClick={() => handleViewProfile(record.recipientIdCard, record.distributionPointId)}
+                            className="font-medium text-gray-900 hover:text-primary-600 hover:underline text-left"
+                          >
                             {record.recipientName}
-                          </p>
+                          </button>
                           <p className="text-xs text-gray-500">
                             {record.recipientPhone}
                           </p>
@@ -476,6 +498,117 @@ export default function Records() {
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={showProfile}
+        onClose={() => setShowProfile(false)}
+        title="领取人档案"
+        size="lg"
+      >
+        {profile && (
+          <div className="space-y-6">
+            <div className="flex items-center gap-4">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center">
+              <User className="w-8 h-8 text-white" />
+            </div>
+            <div>
+              <h2 className="text-xl font-bold text-gray-900">{profile.name}</h2>
+              <p className="text-sm text-gray-500">{profile.phone}</p>
+              <p className="text-sm text-gray-400">{profile.idCard}</p>
+            </div>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="p-4 bg-gray-50 rounded-xl text-center">
+                <p className="text-2xl font-bold text-gray-900">{profile.totalCount}</p>
+                <p className="text-xs text-gray-500 mt-1">历史领取次数</p>
+              </div>
+              <div className="p-4 bg-gray-50 rounded-xl text-center">
+                <p className="text-2xl font-bold text-primary-600">{formatMoney(profile.totalAmount)}</p>
+                <p className="text-xs text-gray-500 mt-1">累计领取金额</p>
+              </div>
+              <div className="p-4 bg-gray-50 rounded-xl text-center">
+                <p className="text-2xl font-bold text-amber-600">{formatMoney(profile.totalSelfPay)}</p>
+                <p className="text-xs text-gray-500 mt-1">累计自费金额</p>
+              </div>
+              <div className="p-4 bg-gray-50 rounded-xl text-center">
+                <p className="text-2xl font-bold text-secondary-600">{profile.cycleCount}</p>
+                <p className="text-xs text-gray-500 mt-1">本周期领取次数</p>
+              </div>
+            </div>
+
+            <div className={`p-4 rounded-xl flex items-center justify-between ${profile.hasReceivedInCycle ? 'bg-red-50 border border-red-200' : 'bg-green-50 border border-green-200'}`}>
+              <div className="flex items-center gap-3">
+                {profile.hasReceivedInCycle ? (
+                  <AlertCircle className="w-6 h-6 text-red-500" />
+                ) : (
+                    <CheckCircle2 className="w-6 h-6 text-green-500" />
+                  )}
+                <div>
+                  <p className={`font-medium ${profile.hasReceivedInCycle ? 'text-red-700' : 'text-green-700'}`}>
+                    {profile.hasReceivedInCycle ? '本周期内已领取' : '本周期内未领取'}
+                  </p>
+                  <p className={`text-sm ${profile.hasReceivedInCycle ? 'text-red-600' : 'text-green-600'}`}>
+                    {profile.hasReceivedInCycle
+                      ? `本周期已领取 ${profile.cycleCount} 次，金额 ${formatMoney(profile.cycleAmount)}`
+                      : '可以正常申请发放'}
+                  </p>
+                </div>
+              </div>
+              {profile.lastReceiveTime && (
+                <div className="text-right">
+                  <p className="text-xs text-gray-500">最近领取</p>
+                  <p className="text-sm font-medium text-gray-700">
+                    {formatDateTime(profile.lastReceiveTime)}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h3 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                <History className="w-5 h-5 text-gray-500" />
+                历史领取记录
+              </h3>
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {profile.records.length === 0 ? (
+                  <p className="text-center text-gray-400 py-8">暂无历史记录</p>
+                ) : (
+                  profile.records.map((record) => (
+                    <div
+                      key={record.id}
+                      className="flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors"
+                    >
+                      <div className="flex items-center gap-3">
+                      <Package className="w-5 h-5 text-gray-400" />
+                      <div>
+                        <p className="text-sm font-medium text-gray-900">
+                          {record.materialName}
+                        </p>
+                        <p className="text-xs text-gray-500">
+                          {record.distributionPointName}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-sm font-medium text-gray-900">
+                        {formatMoney(record.totalAmount)}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-gray-400">
+                          {formatDateTime(record.applyTime)}
+                        </span>
+                        <StatusBadge status={record.status} size="sm" />
+                      </div>
+                    </div>
+                  </div>
+                  ))
+                )}
               </div>
             </div>
           </div>

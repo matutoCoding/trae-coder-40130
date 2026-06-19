@@ -20,6 +20,7 @@ import { CYCLE_LABELS } from '@/types';
 
 export default function Quota() {
   const initData = useQuotaStore((s) => s.initData);
+  const checkAndRollover = useQuotaStore((s) => s.checkAndRollover);
   const distributionPoints = useQuotaStore((s) => s.distributionPoints);
   const quotas = useQuotaStore((s) => s.quotas);
   const resetQuota = useQuotaStore((s) => s.resetQuota);
@@ -38,7 +39,8 @@ export default function Quota() {
 
   useEffect(() => {
     initData();
-  }, [initData]);
+    checkAndRollover();
+  }, [initData, checkAndRollover]);
 
   const isManager = currentUser?.role === 'manager';
 

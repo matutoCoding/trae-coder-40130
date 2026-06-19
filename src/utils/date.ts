@@ -49,3 +49,23 @@ export function getYearRange(): { start: string; end: string } {
   const end = new Date(now.getFullYear(), 11, 31, 23, 59, 59);
   return { start: start.toISOString(), end: end.toISOString() };
 }
+
+export function getCycleRangeByType(cycleType: 'monthly' | 'quarterly' | 'yearly'): { start: string; end: string } {
+  switch (cycleType) {
+    case 'monthly':
+      return getMonthRange();
+    case 'quarterly':
+      return getQuarterRange();
+    case 'yearly':
+      return getYearRange();
+  }
+}
+
+export function isDateInCycle(date: string | Date, cycleType: 'monthly' | 'quarterly' | 'yearly'): boolean {
+  const target = typeof date === 'string' ? new Date(date) : new Date(date);
+  const { start, end } = getCycleRangeByType(cycleType);
+  const startTime = new Date(start).getTime();
+  const endTime = new Date(end).getTime();
+  const targetTime = target.getTime();
+  return targetTime >= startTime && targetTime <= endTime;
+}

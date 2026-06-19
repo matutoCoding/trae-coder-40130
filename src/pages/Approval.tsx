@@ -31,8 +31,10 @@ export default function Approval() {
   const getApprovalLogsByRecordId = useRecordStore((s) => s.getApprovalLogsByRecordId);
   const approveReview = useRecordStore((s) => s.approveReview);
   const rejectReview = useRecordStore((s) => s.rejectReview);
+  const resubmitForReview = useRecordStore((s) => s.resubmitForReview);
   const approveApproval = useRecordStore((s) => s.approveApproval);
   const rejectApproval = useRecordStore((s) => s.rejectApproval);
+  const resubmitForApproval = useRecordStore((s) => s.resubmitForApproval);
   const confirmDistribution = useRecordStore((s) => s.confirmDistribution);
   const submitForReview = useRecordStore((s) => s.submitForReview);
 
@@ -42,7 +44,7 @@ export default function Approval() {
   const [showDetail, setShowDetail] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
-  const [actionType, setActionType] = useState<'approve' | 'reject' | 'confirm' | 'resubmit'>('approve');
+  const [actionType, setActionType] = useState<'approve' | 'reject' | 'confirm' | 'resubmit_review' | 'resubmit_approval'>('approve');
   const [submitOpinion, setSubmitOpinion] = useState('');
 
   useEffect(() => {
@@ -87,9 +89,17 @@ export default function Approval() {
     setShowRejectModal(true);
   };
 
-  const handleResubmit = (record: DistributionRecord) => {
+  const handleResubmitReview = (record: DistributionRecord) => {
     setSelectedRecord(record);
-    setActionType('resubmit');
+    setActionType('resubmit_review');
+    setSubmitOpinion('');
+    setShowDetail(false);
+    setShowRejectModal(true);
+  };
+
+  const handleResubmitApproval = (record: DistributionRecord) => {
+    setSelectedRecord(record);
+    setActionType('resubmit_approval');
     setSubmitOpinion('');
     setShowDetail(false);
     setShowRejectModal(true);
@@ -121,8 +131,11 @@ export default function Approval() {
         case 'confirm':
           confirmDistribution(selectedRecord.id);
           break;
-        case 'resubmit':
-          submitForReview(selectedRecord.id, submitOpinion || '重新提交');
+        case 'resubmit_review':
+          resubmitForReview(selectedRecord.id, submitOpinion || '修改后重新提交');
+          break;
+        case 'resubmit_approval':
+          resubmitForApproval(selectedRecord.id, submitOpinion || '补充后重新提交');
           break;
       }
       setShowRejectModal(false);
@@ -150,13 +163,14 @@ export default function Approval() {
     return record.status === 'approved';
   };
 
-  const canResubmit = (record: DistributionRecord) => {
+  const canResubmitReview = (record: DistributionRecord) => {
     if (!currentUser) return false;
-    if (currentUser.role === 'operator' && 
-        (record.status === 'rejected_by_reviewer' || record.status === 'rejected_by_manager')) {
-      return true;
-    }
-    return false;
+    return currentUser.role === 'operator' && record.status === 'rejected_by_reviewer';
+  };
+
+  const canResubmitApproval = (record: DistributionRecord) => {
+    if (!currentUser) return false;
+    return currentUser.role === 'reviewer' && record.status === 'rejected_by_manager';
   };
 
   const getActionTitle = () => {
@@ -167,8 +181,10 @@ export default function Approval() {
         return '驳回申请';
       case 'confirm':
         return '发放确认';
-      case 'resubmit':
-        return '重新提交';
+      case 'resubmit_review':
+        return '重新提交复核';
+      case 'resubmit_approval':
+        return '重新提交审批';
     }
   };
 
@@ -180,7 +196,8 @@ export default function Approval() {
         return '确认驳回';
       case 'confirm':
         return '确认发放';
-      case 'resubmit':
+      case 'resubmit_review':
+      case 'resubmit_approval':
         return '提交';
     }
   };
@@ -353,13 +370,22 @@ export default function Approval() {
                         发放确认
                       </button>
                     )}
-                    {canResubmit(record) && (
+                    {canResubmitReview(record) && (
                       <button
-                        onClick={() => handleResubmit(record)}
+                        onClick={() => handleResubmitReview(record)}
                         className="btn-primary text-sm gap-1"
                       >
                         <RotateCcw className="w-4 h-4" />
                         重新提交
+                      </button>
+                    )}
+                    {canResubmitApproval(record) && (
+                      <button
+                        onClick={() => handleResubmitApproval(record)}
+                        className="btn-secondary text-sm gap-1"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                        重新送审
                       </button>
                     )}
                   </div>
@@ -539,13 +565,19 @@ export default function Approval() {
               </div>
             )}
 
-            {(actionType === 'approve' || actionType === 'resubmit') && (
+            {(actionType === 'approve' || actionType === 'resubmit_review' || actionType === 'resubmit_approval') && (
               <div>
-                <label className="label">审批意见</label>
+                <label className="label">
+                  {actionType.startsWith('resubmit') ? '补充说明' : '审批意见'}
+                </label>
                 <textarea
                   value={submitOpinion}
                   onChange={(e) => setSubmitOpinion(e.target.value)}
-                  placeholder="请填写审批意见（选填）..."
+                  placeholder={
+                    actionType.startsWith('resubmit')
+                      ? '请填写补充说明（选填）...'
+                      : '请填写审批意见（选填）...'
+                  }
                   className="input h-20 resize-none"
                 />
               </div>
